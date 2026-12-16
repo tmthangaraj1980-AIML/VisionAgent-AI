@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisionAgent AI</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #0f172a;
+    color: #e2e8f0;
+}
+
+header {
+    padding: 24px 5%;
+    background: #111827;
+    border-bottom: 1px solid #334155;
+}
+
+h1 { color: #38bdf8; margin: 0; }
+h2 { font-size: 19px; }
+
+.container {
+    max-width: 1250px;
+    margin: auto;
+    padding: 25px;
+}
+
+.panel {
+    background: #1e293b;
+    padding: 22px;
+    border-radius: 12px;
+    margin-bottom: 20px;
+}
+
+input, select, textarea {
+    width: 100%;
+    padding: 12px;
+    margin: 8px 0;
+    background: #0f172a;
+    color: white;
+    border: 1px solid #475569;
+    border-radius: 6px;
+}
+
+button {
+    background: #0284c7;
+    color: white;
+    border: none;
+    padding: 12px 20px;
+    border-radius: 6px;
+    cursor: pointer;
+    margin: 5px 0;
+}
+
+button:hover { background: #0369a1; }
+button:disabled { opacity: .5; cursor: wait; }
+
+.grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+}
+
+img {
+    max-width: 100%;
+    max-height: 550px;
+    border-radius: 8px;
+}
+
+.detection {
+    padding: 14px;
+    border: 1px solid #475569;
+    border-radius: 8px;
+    margin-bottom: 12px;
+}
+
+pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: #0f172a;
+    padding: 15px;
+    border-radius: 8px;
+}
+
+#status { color: #38bdf8; }
+
+@media(max-width: 750px) {
+    .grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>VisionAgent AI</h1>
+    <p>Intelligent Data Extraction, Computer Vision
+       & Human-in-the-Loop Validation</p>
+</header>
+
+<div class="container">
+
+    <div class="panel">
+        <h2>01 — AI Tool-Calling Agent</h2>
+
+        <label>Upload an image (optional for web extraction)</label>
+        <input type="file" id="image" accept="image/*">
+
+        <label>Enter your instruction</label>
+        <textarea id="prompt" rows="3"
+        placeholder="Detect all objects in the uploaded image"></textarea>
+
+        <button id="run" onclick="runAgent()">
+            Execute AI Agent
+        </button>
+
+        <button onclick="webExample()">
+            Web Extraction Example
+        </button>
+
+        <p id="status">Ready</p>
+    </div>
+
+    <div class="grid">
+
+        <div class="panel">
+            <h2>02 — Computer Vision Output</h2>
+            <img id="preview" alt="Detection preview" hidden>
+            <p id="summary">No detections yet.</p>
+        </div>
+
+        <div class="panel">
+            <h2>03 — Human Review</h2>
+            <div id="review"></div>
+
+            <button id="export" onclick="exportCoco()" hidden>
+                Download COCO JSON
+            </button>
+        </div>
+
+    </div>
+
+    <div class="panel">
+        <h2>04 — Structured JSON Output</h2>
+        <pre id="output">Waiting for AI agent...</pre>
+    </div>
+
+    <p>VisionAgent AI | Python · Groq · YOLO · FastAPI</p>
+
+</div>
+
+<script>
+let imageId = null;
+let detections = [];
+
+async function api(url, data, upload = false) {
+    const response = await fetch(url, {
+        method: "POST",
+        headers: upload ? {} : {
+            "Content-Type": "application/json"
+        },
+        body: upload ? data : JSON.stringify(data)
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+        throw new Error(JSON.stringify(result.detail || result));
+    }
+
+    return result;
+}
+
+function webExample() {
+    document.getElementById("image").value = "";
+    document.getElementById("prompt").value =
+        "Extract information from https://example.com";
+}
+
+async function runAgent() {
+    const status = document.getElementById("status");
+    const button = document.getElementById("run");
+    const file = document.getElementById("image").files[0];
+    const prompt = document.getElementById("prompt").value.trim();
+
+    if (!prompt) {
+        status.textContent = "Please enter an instruction.";
+        return;
+    }
+
+    button.disabled = true;
+    imageId = null;
+    detections = [];
+
+    document.getElementById("review").replaceChildren();
+    document.getElementById("preview").hidden = true;
+    document.getElementById("export").hidden = true;
+    document.getElementById("summary").textContent =
+        "No detections yet.";
+
+    try {
+        status.textContent = "AI agent processing...";
+
+        if (file) {
+            const form = new FormData();
+            form.append("file", file);
+
+            const uploaded = await api("/api/upload", form, true);
+            imageId = uploaded.image_id;
+        }
+
+        const response = await api("/api/agent", {
+            request: prompt,
+            image_id: imageId
+        });
+
+        document.getElementById("output").textContent =
+            JSON.stringify(response, null, 2);
+
+        if (response.selected_tool === "detect_objects") {
+            detections = response.result.detections;
+
+            const preview = document.getElementById("preview");
+            preview.src = "/" + response.result.output_image;
+            preview.hidden = false;
+
+            document.getElementById("summary").textContent =
+                "Objects detected: " + detections.length;
+
+            renderReview();
+        }
+
+        status.textContent = "Completed successfully.";
+
+    } catch (error) {
+        status.textContent = "Error: " + error.message;
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function renderReview() {
+    const container = document.getElementById("review");
+    container.replaceChildren();
+
+    detections.forEach((item, index) => {
+        const card = document.createElement("div");
+        card.className = "detection";
+
+        const title = document.createElement("strong");
+        title.textContent = (index + 1) + ". " + item.label +
+            " | Confidence: " +
+            (item.confidence * 100).toFixed(1) + "%";
+
+        const label = document.createElement("input");
+        label.value = item.label;
+
+        const action = document.createElement("select");
+
+        ["pending", "approve", "edit", "reject"].forEach(value => {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = value.toUpperCase();
+            action.appendChild(option);
+        });
+
+        action.value = item.review_status || "pending";
+
+        const save = document.createElement("button");
+        save.textContent = "Save Review";
+
+        save.onclick = async () => {
+            save.disabled = true;
+
+            try {
+                detections[index] = await api("/api/review", {
+                    detection: item,
+                    action: action.value,
+                    corrected_label: label.value
+                });
+
+                renderReview();
+            } catch (error) {
+                alert(error.message);
+            } finally {
+                save.disabled = false;
+            }
+        };
+
+        const state = document.createElement("p");
+        state.textContent = "Status: " +
+            (item.review_status || "pending");
+
+        card.append(title, label, action, save, state);
+        container.appendChild(card);
+    });
+
+    document.getElementById("export").hidden =
+        detections.length === 0;
+}
+
+async function exportCoco() {
+    if (detections.some(item => !item.review_status)) {
+        alert("Please review all detections first.");
+        return;
+    }
+
+    try {
+        const result = await api("/api/export", {
+            image_id: imageId,
+            detections: detections
+        });
+
+        const blob = new Blob(
+            [JSON.stringify(result, null, 2)],
+            {type: "application/json"}
+        );
+
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "annotations.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+        document.getElementById("output").textContent =
+            JSON.stringify(result, null, 2);
+
+    } catch (error) {
+        alert(error.message);
+    }
+}
+</script>
+
+</body>
+</html>
